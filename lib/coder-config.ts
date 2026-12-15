@@ -1,4 +1,4 @@
-export type CoderThinking = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+type CoderThinking = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 
 export interface CoderConfig {
 	provider: string;
