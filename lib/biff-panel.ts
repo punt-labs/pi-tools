@@ -36,6 +36,7 @@ export class BiffPanel {
 	private published?: object;
 	private visible = false;
 	private requested = false;
+	private outage = false;
 	private footer?: string;
 	private keepFooter = false;
 	constructor(
@@ -55,7 +56,9 @@ export class BiffPanel {
 				if (matches(input)) this.publish(true);
 			}),
 			bus.on("punt-panel:biff:refresh", (input) => {
-				if (matches(input)) this.requested = true;
+				if (!matches(input)) return;
+				if (this.outage) this.publish(true);
+				else this.requested = true;
 			}),
 			bus.on("punt-panel:biff:shown", (input) => this.ack(input, true)),
 			bus.on("punt-panel:biff:hidden", (input) => this.ack(input, false)),
@@ -108,6 +111,7 @@ export class BiffPanel {
 	}
 	update(status: BiffStatus, isTaking: boolean, footer: string, keepFooter: boolean): void {
 		if (this.stopped) return;
+		this.outage = false;
 		const count = status.unread;
 		const increased = this.previous !== undefined && count > this.previous;
 		this.previous = count;
@@ -131,15 +135,23 @@ export class BiffPanel {
 	unavailable(): void {
 		if (this.stopped) return;
 		this.checking?.abort();
+		this.outage = true;
 		this.online = undefined;
 		this.mailbox = undefined;
 		this.published = undefined;
 		this.visible = false;
 		this.output.footer("Biff unavailable");
-		this.bus.emit("punt-panel:biff", { session: this.session, connected: true, unavailable: true });
+		this.publish(true);
 	}
 	private publish(force: boolean): void {
-		if (!this.mailbox || this.stopped) return;
+		if (this.stopped) return;
+		if (this.outage && force)
+			this.bus.emit("punt-panel:biff", {
+				session: this.session,
+				connected: true,
+				unavailable: true,
+			});
+		if (!this.mailbox) return;
 		const facts = {
 			session: this.session,
 			connected: true,
@@ -198,6 +210,8 @@ export class BiffPanel {
 			this.retry = Math.min(this.retry * 2, 60000);
 		} finally {
 			this.checking = undefined;
+			// A new acknowledgement can arrive before the cancelled read settles.
+			if (request.signal.aborted) void this.presence();
 		}
 		this.publish(false);
 	}

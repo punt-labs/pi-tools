@@ -73,6 +73,23 @@ it("counts presence only for an active panel, never exposing the roster", async 
 	expect(f.reports.at(-1)).not.toHaveProperty("online");
 	f.panel.stop();
 });
+it("restarts an aborted presence check immediately when shown again", async () => {
+	const roster = vi
+		.fn()
+		.mockResolvedValueOnce("[]")
+		.mockResolvedValueOnce('[{"user":"alex","tty":"one"}]');
+	const f = start("one", roster);
+	f.status(0);
+	const facts = f.reports[0];
+	const show = f.signals.get("punt-panel:biff:shown");
+	show?.(facts);
+	f.signals.get("punt-panel:biff:hidden")?.(facts);
+	show?.(facts);
+	await vi.advanceTimersByTimeAsync(0);
+	expect(roster).toHaveBeenCalledTimes(2);
+	expect(f.reports.at(-1)).toMatchObject({ online: { count: 1 } });
+	f.panel.stop();
+});
 it("aborts the roster read at shutdown and rejects late data", async () => {
 	let signal: AbortSignal | undefined;
 	const f = start("two", (s) => {
@@ -118,7 +135,10 @@ it("a failed poll clears stale status until a new observation", () => {
 	const f = start();
 	f.status(3);
 	f.panel.unavailable();
+	f.reports.length = 0;
 	f.signals.get("punt-panel:ready")?.({ session: "one" });
+	f.signals.get("punt-panel:biff:refresh")?.({ session: "one" });
+	expect(f.reports).toHaveLength(2);
 	expect(f.reports.at(-1)).toEqual({ session: "one", connected: true, unavailable: true });
 	expect(f.footer).toHaveBeenLastCalledWith("Biff unavailable");
 	f.status(1);
