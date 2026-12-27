@@ -246,9 +246,19 @@ The four talk tools adapt Biff's modal BSD-style `talk` interface to discrete
 Pi tool calls. The bridge can initiate or accept an invitation, exchange lines,
 and detect local cancellation or either participant hanging up.
 
-Unread notification uses a 15-second polling interval. A newly increased unread
-count updates Pi's UI and triggers an agent turn; the agent then calls
-`biff_read` explicitly so polling never consumes inbox messages.
+The bridge checks for unread mail every 15 seconds. Notifications do not
+start model turns by default. `/biff wake` toggles automatic turns for this
+conversation. `/biff wake-on` and `/biff wake-off` set the choice explicitly.
+New increases in the unread count can start billed turns while wake is on.
+The first poll establishes a baseline. Polling never consumes messages.
+
+With punt-panel, the same poll supplies a local address, unread count,
+message setting and wake choice. While Biff is visible, the bridge checks
+`who` for the current session at most once a minute after a successful check.
+Only the count and observation time go to the panel. If the check fails, the
+count disappears and subsequent polls retry. The bridge keeps its footer
+when the panel cannot show the summary, or when a wall post or demo relay
+warning is present.
 
 ## Development
 

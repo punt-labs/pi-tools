@@ -60,8 +60,8 @@ export async function pythonFromShebang(firstLine: string, launcher: string): Pr
 const POINTER_SCRIPT = `
 import sys
 from pathlib import Path
-from biff.cli_session_pointer import CurrentPointer
-from biff._stdlib import get_repo_common_root
+from biff.wire.session_pointer import CurrentPointer
+from biff.wire.git_repo import get_repo_common_root
 root = get_repo_common_root()
 if not root:
     sys.exit("not inside a git repository")
@@ -146,8 +146,8 @@ const LOCK_WAIT_MS = 60_000;
 const LOCK_SCRIPT = `
 import fcntl, os, sys
 from pathlib import Path
-from biff.cli_session_pointer import CurrentPointer
-from biff._stdlib import get_repo_common_root
+from biff.wire.session_pointer import CurrentPointer
+from biff.wire.git_repo import get_repo_common_root
 root = get_repo_common_root()
 if not root:
     sys.exit("not inside a git repository")
