@@ -1,7 +1,10 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import biffBridgeExtension from "../extensions/biff-bridge.js";
 import { findBiffCwd } from "../lib/biff-config.js";
 import { createOwnedSession } from "../lib/biff-session.js";
@@ -82,6 +85,10 @@ class RelayFixture {
 
 		const fixture = new RelayFixture(user, fixtureSequence, biffCwd === "" ? undefined : biffCwd);
 		const fakePi = {
+			events: { on: () => () => undefined, emit: () => undefined },
+			registerCommand(name: string, spec: { handler: Handler }) {
+				fixture.handlers.set(name, spec.handler);
+			},
 			on(event: string, handler: Handler) {
 				fixture.handlers.set(event, handler);
 			},
@@ -93,6 +100,7 @@ class RelayFixture {
 			},
 		} as unknown as ExtensionAPI;
 		const context = {
+			sessionManager: { getSessionId: () => peerSession },
 			isIdle() {
 				return true;
 			},
@@ -159,6 +167,14 @@ const integrationEnabled = process.env.BIFF_INTEGRATION === "1";
 // trip, more on a loaded machine), so they get 60 s each.
 describe.skipIf(!integrationEnabled)("biff bridge real-relay integration", () => {
 	let fixture: RelayFixture | undefined;
+	beforeEach(() => {
+		const agent = mkdtempSync(join(tmpdir(), "pi-biff-relay-"));
+		vi.stubEnv("PI_CODING_AGENT_DIR", agent);
+		return () => {
+			vi.unstubAllEnvs();
+			rmSync(agent, { force: true, recursive: true });
+		};
+	});
 
 	// Cleanup ends real biff sessions over the relay (a few seconds each), so it
 	// needs more than vitest's 10 s default hook timeout.
@@ -264,6 +280,8 @@ describe.skipIf(!integrationEnabled)("biff bridge real-relay integration", () =>
 		);
 		expect(await fixture.peer("read")).toContain(outbound);
 
+		expect(fixture.wakes).toHaveLength(0);
+		await requiredHandler(fixture.handlers, "biff")("wake-on");
 		const inbound = `peer-to-bridge-${String(Date.now())}`;
 		expect(await fixture.peer(`write ${fixture.bridgeAddress} ${inbound}`)).toContain(
 			"Message sent",
@@ -275,6 +293,7 @@ describe.skipIf(!integrationEnabled)("biff bridge real-relay integration", () =>
 		expect(fixture.statuses.some((status) => /:pi-\d+\([1-9]\d*\)/.test(status))).toBe(true);
 		expect(fixture.wakes.some((wake) => wake.includes("Biff inbox update"))).toBe(true);
 		expect(await fixture.tool("biff_read")).toContain(inbound);
+		await requiredHandler(fixture.handlers, "biff")("wake-off");
 	}, 60_000);
 
 	it("conducts talk with the bridge as inviter", async () => {

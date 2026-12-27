@@ -112,7 +112,8 @@ require("node:fs").appendFileSync(process.env.FIXTURE + "/tmux.calls", JSON.stri
 		PATH: bin + ":" + (process.env.PATH ?? ""),
 		HOME: fixture,
 		FIXTURE: fixture,
-		PI_KEEP_SMOKE_TIMEOUT_S: "0.5",
+		// A cold Node start can exceed 500 ms. Only the timeout test needs a short deadline.
+		PI_KEEP_SMOKE_TIMEOUT_S: "3",
 	};
 });
 
@@ -296,7 +297,14 @@ describe("keep smoke entry point", () => {
 	});
 
 	it("bounds actual Pi execution and kills the child before returning", async () => {
-		const result = await smoke("timeout");
+		// Record the child before a cold Node start can exhaust the deadline.
+		// exec preserves the PID and the ignored TERM signal, so the supervisor
+		// must still escalate and reap this exact process.
+		await writeFile(
+			join(fixture, "bin", "pi"),
+			'#!/bin/sh\ntrap "" TERM\necho "$$" > "$FIXTURE/pi.pid"\nexec sleep 60\n',
+		);
+		const result = await smoke("timeout", { PI_KEEP_SMOKE_TIMEOUT_S: "0.5" });
 		expect(result.code, result.stdout + result.stderr).toBe(124);
 		expect(result.stdout + result.stderr).toContain("timed out");
 		const pid = Number(await readFile(join(fixture, "pi.pid"), "utf8"));

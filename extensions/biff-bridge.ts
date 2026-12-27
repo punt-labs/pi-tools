@@ -1,6 +1,7 @@
 import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
+import { BiffPanel } from "../lib/biff-panel.js";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -398,10 +399,48 @@ function spawnShutdownReaper(): void {
 	reaper = child;
 }
 
+let panel: BiffPanel | undefined;
+
 export default function biffBridgeExtension(pi: ExtensionAPI) {
+	pi.registerCommand("biff", {
+		description:
+			"Biff inbox wake: wake (toggle), wake-on, wake-off. Automatic turns can be billed.",
+		handler(input) {
+			panel?.command(input.trim());
+			return Promise.resolve();
+		},
+	});
 	pi.on("agent_settled", () => wakeScheduler.flush());
 	pi.on("session_start", async (_event, ctx) => {
 		wakeScheduler.configure(pi, ctx);
+		panel?.stop();
+		panel = new BiffPanel(
+			process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent"),
+			ctx.sessionManager.getSessionId(),
+			pi.events,
+			{
+				roster: async (signal) => {
+					if (!ownedSessionId) throw new Error("Biff session unavailable");
+					const { stdout } = await exec("biff", ["--json", "--session", ownedSessionId, "who"], {
+						cwd: BIFF_CWD,
+						signal,
+						timeout: 15000,
+						maxBuffer: 2 * 1024 * 1024,
+					});
+					return stdout;
+				},
+				notify: (text) => ctx.ui.notify(text, "info"),
+				footer: (text) => ctx.ui.setStatus("biff", text),
+				cancel: () => {
+					wakeScheduler.cancel("biff:inbox");
+				},
+				enqueue: (count) =>
+					wakeScheduler.enqueue("biff:inbox", {
+						source: "Biff inbox update",
+						content: `You have ${String(count)} unread Biff message(s). Call biff_read to retrieve them and continue the conversation or task.`,
+					}),
+			},
+		);
 		// Sample the generation before any await so a session_shutdown during
 		// startup (which increments it) invalidates this session's poll timer
 		// rather than the timer inheriting the post-shutdown value.
@@ -462,6 +501,8 @@ export default function biffBridgeExtension(pi: ExtensionAPI) {
 	pi.on("session_shutdown", async () => {
 		shuttingDown = true;
 		sessionGeneration += 1;
+		panel?.stop();
+		panel = undefined;
 		wakeScheduler.shutdown();
 		talkMode = "idle";
 		talkSnapshot = "";
@@ -541,7 +582,10 @@ export default function biffBridgeExtension(pi: ExtensionAPI) {
 		parameters: { type: "object", properties: {} },
 		async execute() {
 			try {
-				return result(await biffCommand("read"));
+				const generation = sessionGeneration;
+				const mail = await biffCommand("read");
+				if (generation === sessionGeneration && panel?.read(mail)) lastUnreadNotified = 0;
+				return result(mail);
 			} catch (error) {
 				return result("Failed: " + errorMessage(error));
 			}
@@ -952,23 +996,19 @@ async function pollUnread(ctx: StatusContext, generation: number) {
 		// enqueue a wake or write UI that belongs to a replacement session.
 		if (generation !== sessionGeneration) return;
 		const status = parseBiffStatus(output);
-		if (!status) return;
-		ctx.ui.setStatus(
-			"biff",
+		if (!status) return panel?.unavailable();
+		panel?.update(
+			status,
+			mesgOn,
 			formatBiffStatus(status, { mesgOn, demoRelay: ON_DEMO_RELAY }, themeStyle(ctx)),
+			!!status.wall || ON_DEMO_RELAY,
 		);
 		const count = status.unread;
 		if (count > lastUnreadNotified) {
 			ctx.ui.notify("biff: " + String(count) + " unread message(s)", "info");
-			wakeScheduler.enqueue("biff:inbox", {
-				source: "Biff inbox update",
-				content:
-					`You have ${String(count)} unread Biff message(s). ` +
-					"Call biff_read to retrieve them and continue the conversation or task.",
-			});
 		}
 		lastUnreadNotified = count;
 	} catch {
-		// polling failure is silent
+		if (generation === sessionGeneration) panel?.unavailable();
 	}
 }
