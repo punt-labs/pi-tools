@@ -1,6 +1,7 @@
 import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
+import { registerOperation } from "../lib/biff-commands.js";
 import { BiffPanel } from "../lib/biff-panel.js";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -402,14 +403,16 @@ function spawnShutdownReaper(): void {
 let panel: BiffPanel | undefined;
 
 export default function biffBridgeExtension(pi: ExtensionAPI) {
-	pi.registerCommand("biff", {
-		description:
-			"Biff inbox wake: wake (toggle), wake-on, wake-off. Automatic turns can be billed.",
-		handler(input) {
-			panel?.command(input.trim());
-			return Promise.resolve();
-		},
-	});
+	for (const action of ["wake", "wake-on", "wake-off"]) {
+		pi.registerCommand(`biff:${action}`, {
+			description: `Biff inbox ${action}. Automatic turns can be billed.`,
+			handler(input, ctx) {
+				if (input.trim()) ctx.ui.notify(`Usage: /biff:${action}`, "warning");
+				else panel?.command(action);
+				return Promise.resolve();
+			},
+		});
+	}
 	pi.on("agent_settled", () => wakeScheduler.flush());
 	pi.on("session_start", async (_event, ctx) => {
 		wakeScheduler.configure(pi, ctx);
@@ -557,6 +560,12 @@ export default function biffBridgeExtension(pi: ExtensionAPI) {
 		}
 	});
 
+	registerTools({ registerTool: (tool) => registerOperation(pi, tool, () => sessionGeneration) });
+}
+
+function registerTools(pi: {
+	registerTool(tool: Parameters<ExtensionAPI["registerTool"]>[0]): void;
+}): void {
 	pi.registerTool({
 		name: "biff_who",
 		label: "Biff Who",
@@ -733,7 +742,7 @@ export default function biffBridgeExtension(pi: ExtensionAPI) {
 			required: ["action"],
 		},
 		async execute(_toolCallId, rawParams) {
-			const params = rawParams as unknown as {
+			const params = rawParams as {
 				action: "read" | "post" | "clear";
 				message?: string;
 				duration?: string;
@@ -772,7 +781,7 @@ export default function biffBridgeExtension(pi: ExtensionAPI) {
 			required: ["value"],
 		},
 		async execute(_toolCallId, rawParams) {
-			const params = rawParams as unknown as { value: "y" | "n" };
+			const params = rawParams as { value: "y" | "n" };
 			try {
 				const output = await biffCommand("mesg " + params.value);
 				// Only biff's own confirmation changes the footer; a refusal (talk
@@ -817,7 +826,7 @@ export default function biffBridgeExtension(pi: ExtensionAPI) {
 			required: ["value"],
 		},
 		async execute(_toolCallId, rawParams) {
-			const params = rawParams as unknown as { value: "on" | "off" };
+			const params = rawParams as { value: "on" | "off" };
 			try {
 				return result(await biffCommand("timestamps " + params.value));
 			} catch (error) {

@@ -281,7 +281,7 @@ describe.skipIf(!integrationEnabled)("biff bridge real-relay integration", () =>
 		expect(await fixture.peer("read")).toContain(outbound);
 
 		expect(fixture.wakes).toHaveLength(0);
-		await requiredHandler(fixture.handlers, "biff")("wake-on");
+		await requiredHandler(fixture.handlers, "biff:wake-on")("");
 		const inbound = `peer-to-bridge-${String(Date.now())}`;
 		expect(await fixture.peer(`write ${fixture.bridgeAddress} ${inbound}`)).toContain(
 			"Message sent",
@@ -293,7 +293,7 @@ describe.skipIf(!integrationEnabled)("biff bridge real-relay integration", () =>
 		expect(fixture.statuses.some((status) => /:pi-\d+\([1-9]\d*\)/.test(status))).toBe(true);
 		expect(fixture.wakes.some((wake) => wake.includes("Biff inbox update"))).toBe(true);
 		expect(await fixture.tool("biff_read")).toContain(inbound);
-		await requiredHandler(fixture.handlers, "biff")("wake-off");
+		await requiredHandler(fixture.handlers, "biff:wake-off")("");
 	}, 60_000);
 
 	it("conducts talk with the bridge as inviter", async () => {

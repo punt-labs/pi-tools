@@ -72,7 +72,7 @@ export class BiffPanel {
 		if (this.stopped) return;
 		if (!["wake", "wake-on", "wake-off"].includes(input)) {
 			this.output.notify(
-				`Biff wake ${this.choice ? "on" : "off"}. Use /biff wake to toggle, or /biff wake-on or /biff wake-off.`,
+				`Biff wake ${this.choice ? "on" : "off"}. Use /biff:wake to toggle, or /biff:wake-on or /biff:wake-off.`,
 			);
 			return;
 		}

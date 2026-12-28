@@ -242,13 +242,26 @@ creates it at startup and ends it at shutdown, so stale sessions don't pile up
 in `biff who`. Message, plan and wall text may contain quotes, apostrophes and
 line breaks; line breaks are sent as ` / ` because Biff messages are one line.
 
+Type `/biff:` to discover the direct commands. They use the same operations
+as the tools, without asking a model to relay the command. No bare `/wall`
+or `/who` aliases are registered.
+
+- `/biff:who`, `/biff:status`, `/biff:last [user] [count]`, `/biff:finger user`
+- `/biff:read`, `/biff:write user:tty message`, `/biff:mesg y|n`
+- `/biff:plan text`, `/biff:plan clear`, `/biff:tty name`
+- `/biff:wall` to read, `/biff:wall message [2h]` to post, `/biff:wall clear`.
+  Quote the entire message to keep a trailing duration as text, for example
+  `/biff:wall "Maintenance in 2h"`.
+- `/biff:talk user:tty [opening]`, `/biff:talk-read`, `/biff:talk-send text`,
+  `/biff:talk-end`, `/biff:timestamps on|off`
+
 The four talk tools adapt Biff's modal BSD-style `talk` interface to discrete
 Pi tool calls. The bridge can initiate or accept an invitation, exchange lines,
 and detect local cancellation or either participant hanging up.
 
 The bridge checks for unread mail every 15 seconds. Notifications do not
-start model turns by default. `/biff wake` toggles automatic turns for this
-conversation. `/biff wake-on` and `/biff wake-off` set the choice explicitly.
+start model turns by default. `/biff:wake` toggles automatic turns for this
+conversation. `/biff:wake-on` and `/biff:wake-off` set the choice explicitly.
 New increases in the unread count can start billed turns while wake is on.
 The first poll establishes a baseline. Polling never consumes messages.
 

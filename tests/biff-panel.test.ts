@@ -160,8 +160,31 @@ it("honors explicit enable while saving is retried, with no duplicate on recover
 it("registers an explicit user command with the real bridge", () => {
 	const registerCommand = vi.fn<ExtensionAPI["registerCommand"]>();
 	biffBridge({ on: vi.fn(), registerTool: vi.fn(), registerCommand } as unknown as ExtensionAPI);
-	expect(registerCommand.mock.calls[0]?.[0]).toBe("biff");
-	expect(registerCommand.mock.calls[0]?.[1].handler).toBeTypeOf("function");
+	const names = registerCommand.mock.calls.map(([name]) => name);
+	expect(names).toEqual(
+		expect.arrayContaining([
+			"biff:who",
+			"biff:read",
+			"biff:write",
+			"biff:plan",
+			"biff:finger",
+			"biff:status",
+			"biff:last",
+			"biff:wall",
+			"biff:mesg",
+			"biff:tty",
+			"biff:timestamps",
+			"biff:talk",
+			"biff:talk-read",
+			"biff:talk-send",
+			"biff:talk-end",
+			"biff:wake",
+			"biff:wake-on",
+			"biff:wake-off",
+		]),
+	);
+	expect(names.every((name) => name.startsWith("biff:"))).toBe(true);
+	expect(new Set(names).size).toBe(names.length);
 });
 it("never starts a turn by default and only wakes on fresh unread increases after opt-in", () => {
 	const f = start();

@@ -6,7 +6,9 @@ Changes are grouped under Unreleased until the first tagged release.
 
 ### Added
 
-- `/biff wake` toggles inbox-triggered turns for the current Pi conversation.
+- The Biff bridge exposes direct, prefixed commands such as `/biff:who`,
+  `/biff:read`, `/biff:write` and `/biff:wall` without bare aliases.
+- `/biff:wake` toggles inbox-triggered turns for the current Pi conversation.
   Wake starts off. The optional panel receives status without message contents.
 - The bridge loads session pointer and repository helpers from Biff's wire
   package so startup works with Biff 1.32.2.
