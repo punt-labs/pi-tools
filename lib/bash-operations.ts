@@ -42,6 +42,7 @@ export function createGuardedBashOperations(
 				let settled = false;
 				let timedOut = false;
 				let forced = false;
+				let killSent = false;
 				let leaderExited = false;
 				let exitCode: number | null = null;
 				let escalation: ReturnType<typeof setTimeout> | undefined;
@@ -64,9 +65,13 @@ export function createGuardedBashOperations(
 				const killGroup = (terminationSignal: NodeJS.Signals): Error | undefined => {
 					if (child.pid === undefined) return;
 					try {
+						// A successful group signal can reach only some members. On
+						// leader exit retry only if there is still a live target.
+						if (killSent && leaderExited && !hasLiveGroup()) return;
 						// detached:true gives this child its own process group. Never
 						// signal our inherited group or fall back to the parent PID.
 						process.kill(-child.pid, terminationSignal);
+						if (terminationSignal === "SIGKILL") killSent = true;
 					} catch (error) {
 						if ((error as NodeJS.ErrnoException).code !== "ESRCH") return error as Error;
 					}

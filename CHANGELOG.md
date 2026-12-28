@@ -45,6 +45,9 @@ Changes are grouped under Unreleased until the first tagged release.
 
 ### Fixed
 
+- After a group kill, the Bash guard checks for live members before sending
+  another signal. This keeps permission errors from an empty group from
+  masking cancellation or timeout while still reporting a surviving process.
 - Guarded Bash preserves Pi's effective shell executable and command prefix,
   and remaining descendants retain the full deadline TERM-to-KILL grace.
 - The keep smoke bounds the actual Pi process instead of attempting to run
