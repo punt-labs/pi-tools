@@ -72,7 +72,7 @@ export function createGuardedBashOperations(
 					};
 					try {
 						const probe = execFile(
-							"ps",
+							"/bin/ps",
 							["-A", "-o", "pgid=", "-o", "stat="],
 							{ encoding: "utf8", timeout: 1000, killSignal: "SIGKILL" },
 							complete,
@@ -145,6 +145,9 @@ export function createGuardedBashOperations(
 					});
 				};
 				const onAbort = (): void => {
+					// Exit already owns the survivor check or output drain. finish()
+					// observes the abort without signalling the same group twice.
+					if (leaderExited && killSent) return;
 					const error = killGroup("SIGKILL");
 					if (error) finish(error);
 					else if (leaderExited) finish();

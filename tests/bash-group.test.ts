@@ -41,6 +41,7 @@ it("does not signal an already killed group again when its leader exits", async 
 	expect(kills).toBe(1);
 	expect(execFileSync).not.toHaveBeenCalled();
 	expect(execFile).toHaveBeenCalledOnce();
+	expect(vi.mocked(execFile).mock.calls[0][0]).toBe("/bin/ps");
 });
 
 it("preserves cancellation when ps fails after a successful kill", async () => {

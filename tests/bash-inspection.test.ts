@@ -29,9 +29,9 @@ function start(controller?: AbortController) {
 		onData: () => undefined,
 		signal: controller?.signal,
 	});
-	function exit() {
+	function exit(close = true) {
 		child.emit("exit", null, "SIGTERM");
-		child.emit("close");
+		if (close) child.emit("close");
 	}
 	return { result, probes, kill, exit, signalGroup };
 }
@@ -44,6 +44,26 @@ afterEach(() => {
 	vi.clearAllMocks();
 	vi.useRealTimers();
 });
+
+it.each(["drain", "inspection"])(
+	"late abort during %s does not repeat a successful kill",
+	async (phase) => {
+		const controller = new AbortController();
+		const { result, exit, probes, signalGroup } = start(controller);
+		if (phase === "inspection") vi.advanceTimersByTime(11000);
+		exit(false);
+		const count = signalGroup.mock.calls.length;
+		expect(signalGroup).toHaveBeenLastCalledWith(-pid, "SIGKILL");
+		signalGroup.mockImplementationOnce(() => {
+			throw Object.assign(new Error("kill EPERM"), { code: "EPERM" });
+		});
+		controller.abort();
+		if (phase === "inspection") probes[0](null, "");
+		vi.advanceTimersByTime(100);
+		await expect(result).rejects.toThrow("aborted");
+		expect(signalGroup).toHaveBeenCalledTimes(count);
+	},
+);
 
 it("bounds a stalled probe and ignores a late callback after cleanup", async () => {
 	const { result, exit, probes, kill, signalGroup } = start();
