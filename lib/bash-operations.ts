@@ -67,7 +67,14 @@ export function createGuardedBashOperations(
 					try {
 						// A successful group signal can reach only some members. On
 						// leader exit retry only if there is still a live target.
-						if (killSent && leaderExited && !hasLiveGroup()) return;
+						if (killSent && leaderExited) {
+							try {
+								if (!hasLiveGroup()) return;
+							} catch {
+								// A failed probe cannot rule out survivors. Retry the group
+								// signal and report its result rather than the ps error.
+							}
+						}
 						// detached:true gives this child its own process group. Never
 						// signal our inherited group or fall back to the parent PID.
 						process.kill(-child.pid, terminationSignal);
