@@ -17,9 +17,8 @@ checks are separate integration tiers with different prerequisites.
 - TS typecheck: all extensions and lib code compile cleanly.
   Automated.
 - Markdown lint: all docs pass markdownlint. Automated.
-- Biff real-relay integration: a fake Pi host and two owned biff
-  endpoints verify the bridge lifecycle and message round trip.
-  Automated but requires tmux, biff authentication, and relay access.
+- Provider registration: load the package extensions without starting a
+  session and check that they leave Biff commands and tools to Biff.
 - Pi JSON-mode smoke: extension loads in a real Pi process and the agent calls
   tools. Requires the Pi binary, configured provider credentials, and tmux for
   the keep smoke. Live coder acceptance also requires independent inspection
@@ -50,11 +49,7 @@ Helper tests live in `tests/` and cover logic in `lib/`:
 - `keep-watch.test.ts` — first, changed, always, and never wake policies
 - `every.test.ts` — bounded `/every` parsing for seconds, minutes, hours,
   arbitrary instructions, and invalid syntax
-- `biff-args.test.ts` — identifier validation and quoting free text for Biff
-- `biff-config.test.ts` — configuration discovery and repository selection
-- `biff-session.test.ts` — owned-session lifecycle and pointer management
-- `biff-status.test.ts` — footer/status formatting
-- `biff-talk.test.ts` — modal talk framing and state parsing
+- `providers.test.ts` — package registration without duplicate Biff tools
 - `pi-coder.test.ts` — self-contained prompts, target paths, provider/model
   selection, child arguments, JSON report/usage parsing, and tool-enabled
   implementation instructions
@@ -119,30 +114,6 @@ the deposited tracker guide under `.punt-labs/punt/` are not repository-authored
 documentation. The selector explicitly excludes the deposited guide.
 Audit the tracked inventory with `git ls-files '*.md'`; do not treat captured
 session logs as this repository's writing.
-
-## Biff real-relay integration
-
-`biff-bridge.integration.test.ts` owns both sides of a real message
-exchange. It verifies the complete Biff REPL surface:
-
-- startup, status, `tty`, `who`, `finger`, `last`, plan set/clear,
-  `mesg n`/`mesg y`, timestamp on/off, and graceful `exit`
-- direct writes and reads in both directions, including automatic
-  unread notification, footer state, and scheduled agent wake-up
-- wall post, peer read, and clear
-- talk invite, accept, connected state, timestamped bidirectional
-  lines, local hangup, and remote hangup
-- the bridge as both talk inviter and accepter
-- restoration of ordinary command framing after modal talk
-- extension shutdown and unconditional cleanup of both owned endpoints
-
-Run separately because it requires local biff authentication and relay
-access:
-
-- `make test-integration`
-
-The test is skipped during `make check`, so unit and static gates remain
-offline and deterministic.
 
 ## Pi smoke test
 
@@ -287,19 +258,11 @@ it after the first update:
 keep_watch(name="wake-test", interval=5, command="date +%s", wake="always")
 ```
 
-Finally, leave Pi idle and send its Biff identity a message from a separately
-owned Biff endpoint. Expected: an automatic inbox turn within the 15-second
-polling window, followed by an explicit `biff_read` call.
-
 ## Required gates
 
 Before committing code changes:
 
 - `make check`
-
-Before changing biff bridge behavior:
-
-- `make test-integration` (when biff and relay access are available)
 
 Before changing the general tool surface:
 
@@ -310,8 +273,7 @@ Before accepting coder or shell-guard changes:
 - `make check`, including helper, local-process, and offline extension tests
 - the live coder workflow above, with an independently checked diff and rerun
   acceptance commands
-- any task-specific integration checks; Biff relay tests remain a separate
-  requirement when changing the Biff bridge
+- any task-specific integration checks
 
 For documentation-only changes, run `make check-docs`. If `markdownlint-cli2`
 is not on `PATH`, select the installed repository binary explicitly:

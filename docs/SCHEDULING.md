@@ -141,24 +141,6 @@ A typical PR monitor uses change-triggered delivery:
 Green check output alone is not evidence that reviews and conversation threads
 are clean.
 
-## Biff message flow
-
-The Biff bridge owns a durable REPL and polls `status` every 15 seconds. When
-unread count increases:
-
-1. The footer and notification are updated.
-2. A `biff:inbox` event is submitted to the scheduler.
-3. Pi starts a turn immediately when idle, or after the current turn settles.
-4. The agent calls `biff_read` to retrieve and mark messages read.
-5. The agent continues the task or replies with `biff_write`.
-
-Polling never reads or consumes inbox messages. Multiple unread changes while
-the agent is busy coalesce into one wake-up with the newest count.
-
-The current polling delay is 0–15 seconds, averaging approximately 7.5 seconds,
-plus model latency. Event-driven Biff delivery is a possible future
-replacement for polling.
-
 ## Vox example
 
 ```text

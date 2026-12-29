@@ -6,6 +6,20 @@ and operational guidance live in [`README.md`](README.md),
 [`docs/CODING.md`](docs/CODING.md), and
 [`docs/TESTING.md`](docs/TESTING.md).
 
+## ADR-013: Leave Biff sessions and notifications to the native Biff plugin
+
+- **Status:** Accepted
+- **Date:** 2026-12-29
+
+The native [Biff plugin](https://github.com/punt-labs/biff/tree/main/plugins/pi)
+uses explicit CLI session IDs. It no longer needs Pi Tools to keep a REPL
+alive between calls. Loading both providers registers duplicate tools and
+can leave two mailboxes listening for the same conversation.
+
+This supersedes ADR-003 through ADR-006, ADR-010 and ADR-011, and the Biff
+parts of ADR-001 and ADR-007. The records below describe the earlier design.
+`keep` and `/every` still share their scheduler. Neither manages Biff wake.
+
 ## ADR-001: Keep pi-tools a source-installed Pi package
 
 - **Status:** Accepted

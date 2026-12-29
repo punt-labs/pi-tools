@@ -123,7 +123,7 @@ export default function keepExtension(pi: ExtensionAPI) {
 		label: "Keep Run",
 		description:
 			"Start a long-running or interactive command in a tmux session. " +
-			"Use for biff REPLs, dev servers, or any process that should stay alive.",
+			"Use for REPLs, dev servers, or any process that should stay alive.",
 		parameters: {
 			type: "object",
 			properties: {
@@ -228,7 +228,7 @@ export default function keepExtension(pi: ExtensionAPI) {
 		label: "Keep Send",
 		description:
 			"Send a line of input to a kept tmux session. " +
-			"Use for interactive REPLs like biff where you need to type commands.",
+			"Use for interactive REPLs where you need to type commands.",
 		parameters: {
 			type: "object",
 			properties: {
