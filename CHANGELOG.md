@@ -4,12 +4,13 @@ Changes are grouped under Unreleased until the first tagged release.
 
 ## Unreleased
 
+### Removed
+
+- The Biff bridge and its tmux REPL. Install Biff's native Pi plugin separately
+  for messaging, inbox wake and panel status. Do not load both providers.
+
 ### Added
 
-- `/biff wake` toggles inbox-triggered turns for the current Pi conversation.
-  Wake starts off. The optional panel receives status without message contents.
-- The bridge loads session pointer and repository helpers from Biff's wire
-  package so startup works with Biff 1.32.2.
 - `pi_coder(task, target_path)` delegates one file to a stateless, tool-using
   Pi child that writes, compiles, runs, and tests on the shared filesystem.
 - Required `PI_CODER_PROVIDER` and `PI_CODER_MODEL` configuration selects the
