@@ -6,8 +6,10 @@ Changes are grouped under Unreleased until the first tagged release.
 
 ### Removed
 
-- The Biff bridge and its tmux REPL. Install Biff's native Pi plugin separately
-  for messaging, inbox wake and panel status. Do not load both providers.
+- The Biff bridge and its tmux REPL. Messaging, optional inbox wake and
+  panel status require the separate plugin, CLI and daemon from
+  [Biff #924](https://github.com/punt-labs/biff/pull/924) or a release
+  containing it. Disable the old bridge before loading the replacement.
 
 ### Added
 
@@ -46,6 +48,8 @@ Changes are grouped under Unreleased until the first tagged release.
 
 ### Fixed
 
+- The Bash guard uses the system `ps` on macOS, Linux and NixOS. A group
+  that exits before escalation no longer counts as forcibly terminated.
 - After a group kill, the Bash guard checks for live members before sending
   another signal. This keeps permission errors from an empty group from
   masking cancellation or timeout while still reporting a surviving process.

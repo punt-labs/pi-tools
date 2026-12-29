@@ -1,4 +1,5 @@
 import { execFile, execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { afterEach, expect, it, vi } from "vitest";
 
 vi.mock(import("node:child_process"), { spy: true });
@@ -41,7 +42,9 @@ it("does not signal an already killed group again when its leader exits", async 
 	expect(kills).toBe(1);
 	expect(execFileSync).not.toHaveBeenCalled();
 	expect(execFile).toHaveBeenCalledOnce();
-	expect(vi.mocked(execFile).mock.calls[0][0]).toBe("/bin/ps");
+	expect(vi.mocked(execFile).mock.calls[0][0]).toBe(
+		existsSync("/bin/ps") ? "/bin/ps" : "/run/current-system/sw/bin/ps",
+	);
 });
 
 it("preserves cancellation when ps fails after a successful kill", async () => {
@@ -85,7 +88,7 @@ it.each([false, true])(
 		);
 		await expect(command).rejects.toThrow("kill EPERM");
 		expect(attempts).toEqual([cleanupGroup, cleanupGroup]);
-		expect(execFile).toHaveBeenCalledOnce();
+		expect(execFile).toHaveBeenCalledTimes(probeFails ? 1 : 2);
 	},
 );
 

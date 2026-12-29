@@ -1,5 +1,6 @@
 import type { BashOperations } from "@earendil-works/pi-coding-agent";
 import { execFile, spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { constants } from "node:os";
 import { DEFAULT_COMMAND_TIMEOUT_S, KILL_GRACE_S } from "./bash-guard.js";
 
@@ -43,6 +44,7 @@ export function createGuardedBashOperations(
 				let timedOut = false;
 				let forced = false;
 				let killSent = false;
+				let groupGone = false;
 				let leaderExited = false;
 				let exitCode: number | null = null;
 				let escalation: ReturnType<typeof setTimeout> | undefined;
@@ -72,7 +74,7 @@ export function createGuardedBashOperations(
 					};
 					try {
 						const probe = execFile(
-							"/bin/ps",
+							existsSync("/bin/ps") ? "/bin/ps" : "/run/current-system/sw/bin/ps",
 							["-A", "-o", "pgid=", "-o", "stat="],
 							{ encoding: "utf8", timeout: 1000, killSignal: "SIGKILL" },
 							complete,
@@ -95,7 +97,7 @@ export function createGuardedBashOperations(
 				};
 
 				const killGroup = (terminationSignal: NodeJS.Signals): Error | undefined => {
-					if (child.pid === undefined) return;
+					if (child.pid === undefined || groupGone) return;
 					try {
 						// detached:true gives this child its own process group. Never
 						// signal our inherited group or fall back to the parent PID.
@@ -103,6 +105,7 @@ export function createGuardedBashOperations(
 						if (terminationSignal === "SIGKILL") killSent = true;
 					} catch (error) {
 						if ((error as NodeJS.ErrnoException).code !== "ESRCH") return error as Error;
+						groupGone = true;
 					}
 				};
 				const finish = (error?: Error): void => {
@@ -124,6 +127,15 @@ export function createGuardedBashOperations(
 					if (error || closed) finish(error);
 					else drain ??= setTimeout(() => finish(), 100);
 				};
+				const killSurvivors = (): void => {
+					const error = killGroup("SIGKILL");
+					if (graceExpired) forced = killSent;
+					if (error && "code" in error && error.code === "EPERM") {
+						// macOS can deny signalling a group whose last member just exited.
+						// Discard the error only when a fresh probe proves no survivors.
+						inspect((live) => drainOutput(live ? error : undefined));
+					} else drainOutput(error);
+				};
 				const waitForGroup = (): void => {
 					const afterGrace = graceExpired;
 					inspect((live, failure) => {
@@ -137,11 +149,8 @@ export function createGuardedBashOperations(
 								}),
 							);
 						} else if (!live) drainOutput();
-						else if (graceExpired) {
-							forced = true;
-							const error = killGroup("SIGKILL");
-							if (error || leaderExited) drainOutput(error);
-						} else groupCheck = setTimeout(waitForGroup, 50);
+						else if (graceExpired) killSurvivors();
+						else groupCheck = setTimeout(waitForGroup, 50);
 					});
 				};
 				const onAbort = (): void => {
@@ -176,6 +185,11 @@ export function createGuardedBashOperations(
 					exitCode =
 						code ?? (terminationSignal ? 128 + constants.signals[terminationSignal] : null);
 					clearTimeout(deadline);
+					if (groupGone) {
+						clearTimeout(escalation);
+						drainOutput();
+						return;
+					}
 					if (timedOut && !forced) {
 						waitForGroup();
 						return;
@@ -183,7 +197,12 @@ export function createGuardedBashOperations(
 					clearTimeout(escalation);
 					// A failed inspection cannot rule out survivors. Retry the signal
 					// and preserve a real permission error even if the pipes close first.
-					if (killSent) inspect((live) => drainOutput(live ? killGroup("SIGKILL") : undefined));
+					if (killSent)
+						inspect((live, failure) => {
+							if (failure) drainOutput(killGroup("SIGKILL"));
+							else if (live) killSurvivors();
+							else drainOutput();
+						});
 					else drainOutput(killGroup("SIGKILL"));
 				});
 				child.once("close", () => {
@@ -201,8 +220,8 @@ export function createGuardedBashOperations(
 						graceExpired = true;
 						if (leaderExited) waitForGroup();
 						else {
-							forced = true;
 							const killError = killGroup("SIGKILL");
+							forced = killSent;
 							if (killError) finish(killError);
 						}
 					}, KILL_GRACE_S * 1000);

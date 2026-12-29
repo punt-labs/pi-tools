@@ -66,11 +66,14 @@ The package loads all extensions by default. Use `pi config` to disable an
 extension you do not need, including `pi-coder` and `bash-guard`. Loading the
 guard changes the parent session's bash tool too, not only nested coder calls.
 
-For messaging, use [Biff's native Pi plugin](https://github.com/punt-labs/biff/tree/main/plugins/pi)
-with its matching CLI and daemon. When upgrading, remove any separate
-`biff-bridge.ts` registration before loading the native plugin. Reload Pi,
-then use `/biff:connect` and `/biff:status`. Pi Tools no longer opens a
-Biff mailbox or a tmux session for messaging.
+Pi Tools no longer opens a Biff mailbox or a tmux session for messaging.
+For the replacement, use a matching plugin, CLI and daemon that include
+[native Biff for Pi](https://github.com/punt-labs/biff/pull/924). Before
+upgrading, use `pi config` to disable the old `biff-bridge.ts` extension
+and remove any separate registration of that bridge. Keep the exclusion
+if an older Biff installer still reports a conflict. Reload Pi and check
+that `/biff:connect` and `/biff:status` are available. A build that only
+provides `/biff` does not include the replacement.
 
 For a local source checkout, load only the coder and its shell guard:
 

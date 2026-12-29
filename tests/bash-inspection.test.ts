@@ -3,7 +3,8 @@ import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createGuardedBashOperations } from "../lib/bash-operations.js";
 
-const mocks = vi.hoisted(() => ({ spawn: vi.fn(), execFile: vi.fn() }));
+const mocks = vi.hoisted(() => ({ spawn: vi.fn(), execFile: vi.fn(), existsSync: vi.fn() }));
+vi.mock("node:fs", () => ({ existsSync: mocks.existsSync }));
 vi.mock("node:child_process", () => mocks);
 
 type Probe = (error: Error | null, stdout: string) => void;
@@ -64,6 +65,66 @@ it.each(["drain", "inspection"])(
 		expect(signalGroup).toHaveBeenCalledTimes(count);
 	},
 );
+
+it("uses the system profile on NixOS without consulting PATH", async () => {
+	mocks.existsSync.mockImplementation((name: string) => name === "/run/current-system/sw/bin/ps");
+	const controller = new AbortController();
+	const { result, exit, probes } = start(controller);
+	controller.abort();
+	exit();
+	probes[0](null, "");
+	await expect(result).rejects.toThrow("aborted");
+	expect(mocks.execFile.mock.calls[0][0]).toBe("/run/current-system/sw/bin/ps");
+});
+
+it("reports a graceful timeout when the group vanished just before escalation", async () => {
+	const { result, exit, probes, signalGroup } = start();
+	vi.advanceTimersByTime(1000);
+	signalGroup.mockImplementationOnce(() => {
+		throw Object.assign(new Error("gone"), { code: "ESRCH" });
+	});
+	vi.advanceTimersByTime(10000);
+	expect(signalGroup).toHaveBeenLastCalledWith(-pid, "SIGKILL");
+	exit();
+	probes[0]?.(new Error("ps unavailable"), "");
+	await expect(result).resolves.toEqual({ exitCode: 124 });
+	expect(probes).toHaveLength(0);
+	expect(signalGroup).toHaveBeenCalledTimes(2);
+});
+
+it.each([true, false])(
+	"rechecks a denied retry when the survivor becomes a zombie: %s",
+	async (zombie) => {
+		const controller = new AbortController();
+		const { result, exit, probes, signalGroup } = start(controller);
+		controller.abort();
+		exit();
+		signalGroup.mockImplementationOnce(() => {
+			throw Object.assign(new Error("kill EPERM"), { code: "EPERM" });
+		});
+		probes[0](null, `${group} S`);
+		const checked = expect(result).rejects.toThrow(zombie ? "aborted" : "kill EPERM");
+		probes[1]?.(null, `${group} ${zombie ? "Z" : "S"}`);
+		await checked;
+		expect(probes).toHaveLength(2);
+		expect(signalGroup).toHaveBeenCalledTimes(2);
+	},
+);
+
+it("keeps a graceful timeout when a survivor exits just before the escalation signal", async () => {
+	const { result, exit, probes, signalGroup } = start();
+	vi.advanceTimersByTime(10990);
+	exit();
+	probes[0](null, `${group} S`);
+	vi.advanceTimersByTime(10);
+	signalGroup.mockImplementationOnce(() => {
+		throw Object.assign(new Error("kill EPERM"), { code: "EPERM" });
+	});
+	probes[1](null, `${group} S`);
+	probes[2]?.(null, `${group} Z`);
+	await expect(result).resolves.toEqual({ exitCode: 124 });
+	expect(probes).toHaveLength(3);
+});
 
 it("bounds a stalled probe and ignores a late callback after cleanup", async () => {
 	const { result, exit, probes, kill, signalGroup } = start();
