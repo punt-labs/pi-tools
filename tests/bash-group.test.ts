@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { afterEach, expect, it, vi } from "vitest";
 
 vi.mock(import("node:child_process"), { spy: true });
@@ -9,6 +9,7 @@ let cleanupGroup: number | undefined;
 
 afterEach(() => {
 	vi.restoreAllMocks();
+	vi.mocked(execFile).mockClear();
 	vi.mocked(execFileSync).mockClear();
 	const group = cleanupGroup;
 	cleanupGroup = undefined;
@@ -38,10 +39,12 @@ it("does not signal an already killed group again when its leader exits", async 
 	});
 	await expect(command).rejects.toThrow("aborted");
 	expect(kills).toBe(1);
+	expect(execFileSync).not.toHaveBeenCalled();
+	expect(execFile).toHaveBeenCalledOnce();
 });
 
 it("preserves cancellation when ps fails after a successful kill", async () => {
-	vi.mocked(execFileSync).mockImplementationOnce(() => {
+	vi.mocked(execFile).mockImplementationOnce(() => {
 		throw new Error("ps unavailable");
 	});
 	const controller = new AbortController();
@@ -50,14 +53,14 @@ it("preserves cancellation when ps fails after a successful kill", async () => {
 		onData: () => controller.abort(),
 	});
 	await expect(command).rejects.toThrow("aborted");
-	expect(execFileSync).toHaveBeenCalledOnce();
+	expect(execFile).toHaveBeenCalledOnce();
 });
 
 it.each([false, true])(
 	"reports a surviving group member after partial delivery (ps fails: %s)",
 	async (probeFails) => {
 		if (probeFails) {
-			vi.mocked(execFileSync).mockImplementationOnce(() => {
+			vi.mocked(execFile).mockImplementationOnce(() => {
 				throw new Error("ps unavailable");
 			});
 		}
@@ -81,7 +84,7 @@ it.each([false, true])(
 		);
 		await expect(command).rejects.toThrow("kill EPERM");
 		expect(attempts).toEqual([cleanupGroup, cleanupGroup]);
-		expect(execFileSync).toHaveBeenCalledOnce();
+		expect(execFile).toHaveBeenCalledOnce();
 	},
 );
 
