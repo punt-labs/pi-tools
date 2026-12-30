@@ -296,6 +296,24 @@ describe("keep smoke entry point", () => {
 		expect(await readFile(join(fixture, "tmux.calls"), "utf8")).toContain("kill-session");
 	});
 
+	it("bounds a hung cleanup client and reports the unconfirmed stop", async () => {
+		await writeFile(
+			join(fixture, "bin", "tmux"),
+			'#!/bin/sh\ntrap "" TERM\necho "$$" > "$FIXTURE/client.pid"\nexec sleep 4\n',
+		);
+		const result = await smoke("success");
+		const pid = Number(await readFile(join(fixture, "client.pid"), "utf8"));
+		assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+		expect(result.code).not.toBe(0);
+		expect(result.stderr).toContain("tmux cleanup");
+	}, 10_000);
+
+	it("retains the Pi exit status when cleanup also fails", async () => {
+		await writeFile(join(fixture, "bin", "tmux"), "#!/bin/sh\nexit 2\n");
+		const result = await smoke("pi-failure");
+		expect(result.code).toBe(7);
+		expect(result.stderr).toContain("tmux cleanup");
+	});
 	it("bounds actual Pi execution and kills the child before returning", async () => {
 		// Record the child before a cold Node start can exhaust the deadline.
 		// exec preserves the PID and the ignored TERM signal, so the supervisor

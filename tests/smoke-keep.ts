@@ -131,6 +131,7 @@ async function main(): Promise<number> {
 	let stderr = "";
 	let failure = "";
 	let failureCode = 1;
+	let cleanupFailed = false;
 	let escalation: ReturnType<typeof setTimeout> | undefined;
 	function killGroup(signal: NodeJS.Signals): void {
 		if (!child.pid) return;
@@ -197,23 +198,35 @@ async function main(): Promise<number> {
 			return code;
 		}
 		checkToolEvents(stdout, name);
-		console.log(redactCredential("All smoke tests passed."));
-		return 0;
 	} finally {
 		clearTimeout(deadline);
 		killGroup("SIGKILL");
 		// Exact matching prevents a unique name from becoming a tmux prefix match.
-		await promisify(execFile)("tmux", ["kill-session", "-t", "=keep-" + name], {
-			timeout: 2000,
-		}).catch(() => undefined);
+		try {
+			await promisify(execFile)("tmux", ["kill-session", "-t", "=keep-" + name], {
+				timeout: 2000,
+				killSignal: "SIGKILL",
+			});
+		} catch (error) {
+			const failure = error as { code?: number; stderr?: string };
+			cleanupFailed =
+				failure.code !== 1 ||
+				!/^(?:can't find session: .+|no server running on .+|error connecting to .+ \(No such file or directory\))$/.test(
+					failure.stderr?.trim() ?? "",
+				);
+		}
 		if (escalation) clearTimeout(escalation);
 		process.removeListener("SIGINT", interrupt);
 		process.removeListener("SIGTERM", terminate);
+		if (cleanupFailed)
+			console.error(redactCredential(`FAIL: tmux cleanup not confirmed for keep-${name}`));
 	}
+	return cleanupFailed ? 1 : 0;
 }
 
 main()
 	.then((code) => {
+		if (code === 0) console.log("All smoke tests passed.");
 		process.exitCode = code;
 	})
 	.catch((error: unknown) => {

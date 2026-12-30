@@ -48,6 +48,10 @@ Changes are grouped under Unreleased until the first tagged release.
 
 ### Fixed
 
+- `keep_list` and `/keep list` drop finished runs and watches. Names can be
+  reused immediately without targeting a different session with the same name.
+  Failed tmux checks retain registrations. Smoke tests report stalled cleanup.
+
 - The Bash guard uses the system `ps` on macOS, Linux and NixOS. A group
   that exits before escalation no longer counts as forcibly terminated.
 - After a group kill, the Bash guard checks for live members before sending

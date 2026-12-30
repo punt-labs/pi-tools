@@ -1,5 +1,4 @@
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
+import { forget, launch, reconcile, operate, watchSnapshots } from "../lib/kept-tmux.js";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { parseTwoArgs, parseThreeArgs } from "../lib/parse.js";
 import * as registry from "../lib/registry.js";
@@ -8,11 +7,13 @@ import { MAX_TIMER_MS, isSchedulableDelay, wakeScheduler } from "../lib/wake-sch
 
 const MAX_TIMER_SECONDS = Math.floor(MAX_TIMER_MS / 1000);
 
-const exec = promisify(execFile);
-const watchSnapshots = new Map<string, string>();
-
-async function tmux(...args: string[]) {
-	return exec("tmux", args);
+async function refresh(name?: string) {
+	try {
+		await reconcile(name);
+	} catch (error) {
+		return `Cannot verify kept sessions: ${errorMessage(error)}`;
+	}
+	return undefined;
 }
 
 function result(text: string) {
@@ -80,6 +81,8 @@ export default function keepExtension(pi: ExtensionAPI) {
 					`Interval must be a positive number no larger than ${String(MAX_TIMER_SECONDS)} seconds`,
 				);
 			}
+			const failure = await refresh(params.name);
+			if (failure) return result(failure);
 			const session = registry.sessionName(params.name);
 			const err = registry.add({
 				name: params.name,
@@ -91,17 +94,15 @@ export default function keepExtension(pi: ExtensionAPI) {
 			});
 			if (err) return result(err);
 			try {
-				await tmux(
-					"new-session",
-					"-d",
-					"-s",
-					session,
+				const warning = await launch(
+					params.name,
 					"watch -n " + String(params.interval) + " " + params.command,
 				);
 				const wake = params.wake ?? "change";
 				if (wake !== "never") {
 					scheduleWatch(params.name, params.interval, wake, params.message);
 				}
+				if (warning) return result(warning);
 				return result(
 					"Started watch: " +
 						params.name +
@@ -134,6 +135,8 @@ export default function keepExtension(pi: ExtensionAPI) {
 		},
 		async execute(_toolCallId, rawParams) {
 			const params = rawParams as { name: string; command: string };
+			const failure = await refresh(params.name);
+			if (failure) return result(failure);
 			const session = registry.sessionName(params.name);
 			const err = registry.add({
 				name: params.name,
@@ -144,8 +147,8 @@ export default function keepExtension(pi: ExtensionAPI) {
 			});
 			if (err) return result(err);
 			try {
-				await tmux("new-session", "-d", "-s", session, params.command);
-				return result(`Started: ${params.name}`);
+				const warning = await launch(params.name, params.command);
+				return result(warning ?? `Started: ${params.name}`);
 			} catch (error) {
 				registry.remove(params.name);
 				return result(`Failed to start: ${errorMessage(error)}`);
@@ -168,8 +171,10 @@ export default function keepExtension(pi: ExtensionAPI) {
 			},
 			required: ["name", "seconds", "message"],
 		},
-		execute(_toolCallId, rawParams) {
+		async execute(_toolCallId, rawParams) {
 			const params = rawParams as { name: string; seconds: number; message: string };
+			const failure = await refresh(params.name);
+			if (failure) return result(failure);
 			if (
 				!Number.isFinite(params.seconds) ||
 				params.seconds <= 0 ||
@@ -212,10 +217,7 @@ export default function keepExtension(pi: ExtensionAPI) {
 				return result(`Unknown kept session: ${params.name}`);
 			}
 			try {
-				const r = await tmux("capture-pane", "-t", registry.sessionName(params.name), "-p");
-				const kept = registry.get(params.name);
-				const output =
-					kept?.mode === "watch" ? stripWatchHeader(r.stdout.trimEnd()) : r.stdout.trimEnd();
+				const output = await captureOutput(params.name);
 				return result(output || `${params.name}: pane is empty`);
 			} catch (error) {
 				return result(`Failed to capture: ${errorMessage(error)}`);
@@ -246,8 +248,7 @@ export default function keepExtension(pi: ExtensionAPI) {
 				return result("text must not contain control characters (send one line at a time)");
 			}
 			try {
-				await tmux("send-keys", "-t", registry.sessionName(params.name), "-l", params.text);
-				await tmux("send-keys", "-t", registry.sessionName(params.name), "Enter");
+				await sendLine(params.name, params.text);
 				return result(`Sent to ${params.name}`);
 			} catch (error) {
 				return result(`Failed to send: ${errorMessage(error)}`);
@@ -272,11 +273,8 @@ export default function keepExtension(pi: ExtensionAPI) {
 				return result(`Unknown kept session: ${params.name}`);
 			}
 			try {
-				wakeScheduler.cancel(`watch:${params.name}`);
-				wakeScheduler.cancel(`after:${params.name}`);
-				watchSnapshots.delete(params.name);
-				await tmux("kill-session", "-t", registry.sessionName(params.name));
-				registry.remove(params.name);
+				if (!(await stopSession(params.name)))
+					return result(`Unknown kept session: ${params.name}`);
 				return result(`Stopped: ${params.name}`);
 			} catch (error) {
 				return result(`Failed to stop: ${errorMessage(error)}`);
@@ -289,8 +287,8 @@ export default function keepExtension(pi: ExtensionAPI) {
 		label: "Keep List",
 		description: "List all active kept tmux sessions with their mode, age, and command.",
 		parameters: { type: "object", properties: {} },
-		execute() {
-			return Promise.resolve(result(formatList(registry.list())));
+		async execute() {
+			return result((await refresh()) ?? formatList(registry.list()));
 		},
 	});
 
@@ -302,6 +300,13 @@ export default function keepExtension(pi: ExtensionAPI) {
 			const sub = spaceIdx < 0 ? trimmed : trimmed.slice(0, spaceIdx);
 			const rest = spaceIdx < 0 ? "" : trimmed.slice(spaceIdx + 1).trim();
 
+			if (["run", "watch", "after", "list"].includes(sub)) {
+				const failure = await refresh(sub === "list" ? undefined : rest.split(/\s+/)[0]);
+				if (failure) {
+					ctx.ui.notify(failure, "error");
+					return;
+				}
+			}
 			switch (sub) {
 				case "watch":
 					return cmdWatch(rest, ctx);
@@ -340,19 +345,28 @@ export default function keepExtension(pi: ExtensionAPI) {
 	});
 }
 
-async function sessionExists(name: string): Promise<boolean> {
-	try {
-		await tmux("has-session", "-t", registry.sessionName(name));
-		return true;
-	} catch {
-		return false;
-	}
+async function stopSession(name: string) {
+	const kept = registry.get(name);
+	await reconcile(name);
+	if (!kept || registry.get(name) !== kept) return false;
+	await operate(kept, "stop");
+	forget(kept);
+	return true;
+}
+async function checkedTarget(name: string) {
+	const kept = registry.get(name);
+	await reconcile(name);
+	if (!kept || registry.get(name) !== kept) throw new Error(`Unknown kept session: ${name}`);
+	return kept;
+}
+async function sendLine(name: string, text: string) {
+	await operate(await checkedTarget(name), "send", text);
 }
 
 async function captureOutput(name: string): Promise<string> {
-	const r = await tmux("capture-pane", "-t", registry.sessionName(name), "-p");
-	const output = r.stdout.trimEnd();
-	return registry.get(name)?.mode === "watch" ? stripWatchHeader(output) : output;
+	const kept = await checkedTarget(name);
+	const output = await operate(kept, "capture");
+	return kept.mode === "watch" ? stripWatchHeader(output) : output;
 }
 
 export function shouldWakeWatch(
@@ -370,26 +384,10 @@ function scheduleWatch(
 	wake: "change" | "always",
 	message?: string,
 ): void {
+	const kept = registry.get(name);
 	wakeScheduler.scheduleEvery(`watch:${name}`, interval * 1000, async () => {
-		// A watched session can exit on its own (process finished, user killed the
-		// pane). Detect that and terminate the watch once, rather than rejecting on
-		// every tick and spamming failure wakes for a dead session.
-		if (!(await sessionExists(name))) {
-			// Ask the scheduler to stop this watch and deliver a final notice. The
-			// scheduler applies the token guard and self-cancel, so an in-flight tick
-			// that resumes after keep_stop or session_shutdown neither enqueues the
-			// notice nor reschedules.
-			watchSnapshots.delete(name);
-			registry.remove(name);
-			return {
-				stop: true,
-				wake: {
-					source: `keep_watch ended: ${name}`,
-					content: `The watched session '${name}' is no longer running; the watch has stopped.`,
-				},
-			};
-		}
 		const output = await captureOutput(name);
+		if (registry.get(name) !== kept) return undefined;
 		const previous = watchSnapshots.get(name);
 		watchSnapshots.set(name, output);
 		if (!shouldWakeWatch(wake, previous, output)) return undefined;
@@ -428,14 +426,12 @@ async function cmdWatch(args: string, ctx: ExtensionCommandContext) {
 		return;
 	}
 	try {
-		await tmux(
-			"new-session",
-			"-d",
-			"-s",
-			session,
-			"watch -n " + String(interval) + " " + parsed.rest,
-		);
+		const warning = await launch(parsed.first, "watch -n " + String(interval) + " " + parsed.rest);
 		scheduleWatch(parsed.first, interval, "change");
+		if (warning) {
+			ctx.ui.notify(warning, "warning");
+			return;
+		}
 		ctx.ui.notify(
 			"Started watch: " + parsed.first + " (every " + String(interval) + "s, wake change)",
 			"info",
@@ -465,8 +461,8 @@ async function cmdRun(args: string, ctx: ExtensionCommandContext) {
 		return;
 	}
 	try {
-		await tmux("new-session", "-d", "-s", session, parsed.rest);
-		ctx.ui.notify(`Started: ${parsed.first}`, "info");
+		const warning = await launch(parsed.first, parsed.rest);
+		ctx.ui.notify(warning ?? `Started: ${parsed.first}`, warning ? "warning" : "info");
 	} catch (error) {
 		registry.remove(parsed.first);
 		ctx.ui.notify(`Failed: ${errorMessage(error)}`, "error");
@@ -509,10 +505,7 @@ async function cmdCapture(args: string, ctx: ExtensionCommandContext) {
 		return;
 	}
 	try {
-		const r = await tmux("capture-pane", "-t", registry.sessionName(name), "-p");
-		const kept = registry.get(name);
-		const output =
-			kept?.mode === "watch" ? stripWatchHeader(r.stdout.trimEnd()) : r.stdout.trimEnd();
+		const output = await captureOutput(name);
 		ctx.ui.notify(output || `${name}: pane is empty`, "info");
 	} catch (error) {
 		ctx.ui.notify(`Failed: ${errorMessage(error)}`, "error");
@@ -534,8 +527,7 @@ async function cmdSend(args: string, ctx: ExtensionCommandContext) {
 		return;
 	}
 	try {
-		await tmux("send-keys", "-t", registry.sessionName(parsed.first), "-l", parsed.rest);
-		await tmux("send-keys", "-t", registry.sessionName(parsed.first), "Enter");
+		await sendLine(parsed.first, parsed.rest);
 		ctx.ui.notify(`Sent to ${parsed.first}`, "info");
 	} catch (error) {
 		ctx.ui.notify(`Failed: ${errorMessage(error)}`, "error");
@@ -553,11 +545,10 @@ async function cmdStop(args: string, ctx: ExtensionCommandContext) {
 		return;
 	}
 	try {
-		wakeScheduler.cancel(`watch:${name}`);
-		wakeScheduler.cancel(`after:${name}`);
-		watchSnapshots.delete(name);
-		await tmux("kill-session", "-t", registry.sessionName(name));
-		registry.remove(name);
+		if (!(await stopSession(name))) {
+			ctx.ui.notify(`Unknown kept session: ${name}`, "error");
+			return;
+		}
 		ctx.ui.notify(`Stopped: ${name}`, "info");
 	} catch (error) {
 		ctx.ui.notify(`Failed: ${errorMessage(error)}`, "error");
