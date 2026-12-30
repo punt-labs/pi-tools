@@ -57,6 +57,9 @@ export async function launch(name: string, command: string) {
 			throw new Error("tmux did not confirm session identity");
 		owners.set(kept, id);
 	} catch (error) {
+		// A failed spawn never reached tmux. Release the reservation immediately.
+		const failure = error as NodeJS.ErrnoException;
+		if (failure.syscall === "spawn" || failure.syscall === "spawn tmux") throw error;
 		// Never repeat a launch after losing its reply. Recover only our marked session.
 		let rows: string[];
 		try {

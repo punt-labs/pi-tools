@@ -359,8 +359,23 @@ async function checkedTarget(name: string) {
 	if (!kept || registry.get(name) !== kept) throw new Error(`Unknown kept session: ${name}`);
 	return kept;
 }
+// Serialize complete lines, including the identity check, per registration.
+// If delivery fails, do not append queued input to a possibly partial line.
+const sends = new WeakMap<registry.Kept, Promise<void>>();
 async function sendLine(name: string, text: string) {
-	await operate(await checkedTarget(name), "send", text);
+	const kept = registry.get(name);
+	if (!kept) throw new Error(`Unknown kept session: ${name}`);
+	const previous = sends.get(kept) ?? Promise.resolve();
+	const current = previous.then(async () => {
+		if (registry.get(name) !== kept) throw new Error(`Session ${name} ended`);
+		await operate(await checkedTarget(name), "send", text);
+	});
+	sends.set(kept, current);
+	try {
+		await current;
+	} finally {
+		if (sends.get(kept) === current) sends.delete(kept);
+	}
 }
 
 async function captureOutput(name: string): Promise<string> {

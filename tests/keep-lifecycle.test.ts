@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import keep from "../extensions/keep.js";
@@ -163,6 +163,49 @@ exec "$REAL_TMUX" -S "$TEST_SOCKET" "$@"
 			.map((line) => line.split(" -H ")[1])
 			.join(" ");
 		expect(sent).toBe("61 ".repeat(50000) + "0d");
+	});
+	it("releases the reservation when the environment exceeds spawn limits", async () => {
+		vi.stubEnv("KEEP_OVERSIZE", "x".repeat(3 * 1024 * 1024));
+		try {
+			await run("keep_run", { name: "job", command: "cat" });
+		} finally {
+			vi.stubEnv("KEEP_OVERSIZE", undefined);
+		}
+		expect(registry.has("job")).toBe(false);
+	});
+	it("releases names and schedules no watches when tmux cannot spawn", async () => {
+		const path = process.env.PATH;
+		vi.stubEnv("PATH", dir + "/missing");
+		const message = await run("keep_watch", { name: "job", interval: 60, command: "date" });
+		vi.stubEnv("PATH", path);
+		expect(registry.has("job")).toBe(false);
+		expect(wakeScheduler.has("watch:job")).toBe(false);
+		expect(message).toContain("Failed to start");
+		expect(await run("keep_run", { name: "job", command: "cat" })).toBe("Started: job");
+	});
+	it("serializes whole lines across concurrent sends to one session", async () => {
+		await command("run job cat", ctx);
+		writeFileSync(
+			join(dir, "tmux"),
+			`#!/bin/sh
+if [ "$1" = if-shell ]; then
+ echo "$6" >> "$TEST_SOCKET-lines"
+ case "$6" in *'61 61'*) touch "$TEST_SOCKET-started"; sleep 0.2 ;; esac
+ exit 0
+fi
+exec "$REAL_TMUX" -S "$TEST_SOCKET" "$@"
+`,
+		);
+		const first = run("keep_send", { name: "job", text: "a".repeat(4097) });
+		await vi.waitFor(() => expect(existsSync(join(dir, "server-started"))).toBe(true));
+		const second = run("keep_send", { name: "job", text: "b" });
+		expect(await Promise.all([first, second])).toEqual(["Sent to job", "Sent to job"]);
+		const lines = readFileSync(join(dir, "server-lines"), "utf8").trim().split("\n");
+		expect(lines.map((line) => line.split(" -H ")[1].slice(-5))).toEqual([
+			"61 61",
+			"61 0d",
+			"62 0d",
+		]);
 	});
 	it("recovers a lost launch reply without replay", async () => {
 		writeFileSync(
