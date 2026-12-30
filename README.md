@@ -2,8 +2,7 @@
 
 Small, reusable extensions for the
 [Pi coding agent](https://github.com/earendil-works/pi/tree/main/packages/coding-agent).
-The package provides tools for managing long-running terminal processes,
-connecting Pi sessions to [Biff](https://github.com/punt-labs/biff), and
+The package provides tools for managing long-running terminal processes and
 delegating file implementation to a separately configured Pi coding agent.
 Its shell guard gives Pi bash commands a default time limit.
 
@@ -19,7 +18,6 @@ Its shell guard gives Pi bash commands a default time limit.
 - A compatible [Pi CLI](https://github.com/earendil-works/pi/tree/main/packages/coding-agent),
   tested with version **1.6.1**
 - [tmux](https://github.com/tmux/tmux/wiki)
-- [Biff](https://github.com/punt-labs/biff) only when using the Biff bridge
 - POSIX process groups and `ps` when using the shell guard or coder
 - A configured Pi provider and model when using `pi_coder`
 
@@ -67,8 +65,15 @@ pi install git:github.com/punt-labs/pi-tools@<commit-sha>
 The package loads all extensions by default. Use `pi config` to disable an
 extension you do not need, including `pi-coder` and `bash-guard`. Loading the
 guard changes the parent session's bash tool too, not only nested coder calls.
-If the Biff bridge is enabled without an installed and authenticated `biff`
-command, Pi displays a startup warning; the `keep` extension remains usable.
+
+Pi Tools no longer opens a Biff mailbox or a tmux session for messaging.
+For the replacement, use a matching plugin, CLI and daemon that include
+[native Biff for Pi](https://github.com/punt-labs/biff/pull/924). Before
+upgrading, use `pi config` to disable the old `biff-bridge.ts` extension
+and remove any separate registration of that bridge. Keep the exclusion
+if an older Biff installer still reports a conflict. Reload Pi and check
+that `/biff:connect` and `/biff:status` are available. A build that only
+provides `/biff` does not include the replacement.
 
 For a local source checkout, load only the coder and its shell guard:
 
@@ -195,70 +200,7 @@ it. Timer ticks that occur while the agent is busy coalesce into one pending
 delivery, and all schedules are cancelled when the Pi session shuts down. The
 interval must be no larger than the Node timer ceiling (about 24.8 days). See
 [`docs/SCHEDULING.md`](docs/SCHEDULING.md) for delivery semantics and complete
-PR, Biff, and Vox examples.
-
-### `biff-bridge`
-
-Connect Pi to Biff through a process-owned, durable Biff REPL. Every Pi process
-uses a distinct tmux session and Biff TTY, preventing concurrent Pi sessions
-from consuming one another's messages. The extension polls for unread mail,
-raises Pi notifications, and shows the same status as Biff's Claude Code
-statusline in the footer: `user:tty(N)` with the unread count (highlighted when
-nonzero, `(n)` when messages are off), then the team wall when one is posted.
-
-Install and authenticate Biff before enabling this extension. See the
-[Biff installation instructions](https://github.com/punt-labs/biff#quick-start).
-
-Biff reads its relay and team settings from `.punt-labs/biff/config.yaml` and
-`config.local.yaml` at the root of the git repository it starts in, and
-silently falls back to a public demo relay when it finds neither. The bridge
-therefore starts Biff in the nearest enclosing repository that has a Biff
-config, so a repository nested inside a configured workspace repository uses
-the workspace's relay. A configured directory that is not itself a git
-repository is skipped, because Biff cannot start there. If no directory has
-one, the bridge warns that Biff is on the demo relay. `BIFF_CWD` overrides
-the search with a fixed directory:
-
-```bash
-export BIFF_CWD=~/Coding/punt-labs
-```
-
-| Tools | Purpose |
-| --- | --- |
-| `biff_who`, `biff_finger` | Inspect current presence |
-| `biff_last` | Inspect session history |
-| `biff_status`, `biff_plan` | Inspect and publish bridge state |
-| `biff_tty`, `biff_mesg` | Control the bridge session |
-| `biff_read`, `biff_write` | Receive and send direct messages |
-| `biff_wall` | Read, post, or clear the team wall |
-| `biff_timestamps` | Control talk message timestamps |
-| `biff_talk_start` | Initiate or accept a talk |
-| `biff_talk_read` | Read new talk activity |
-| `biff_talk_send` | Send a talk line |
-| `biff_talk_end` | Cancel or end a talk |
-
-Each Pi process owns its own Biff session, named `pi-<pid>`: the bridge
-creates it at startup and ends it at shutdown, so stale sessions don't pile up
-in `biff who`. Message, plan and wall text may contain quotes, apostrophes and
-line breaks; line breaks are sent as ` / ` because Biff messages are one line.
-
-The four talk tools adapt Biff's modal BSD-style `talk` interface to discrete
-Pi tool calls. The bridge can initiate or accept an invitation, exchange lines,
-and detect local cancellation or either participant hanging up.
-
-The bridge checks for unread mail every 15 seconds. Notifications do not
-start model turns by default. `/biff wake` toggles automatic turns for this
-conversation. `/biff wake-on` and `/biff wake-off` set the choice explicitly.
-New increases in the unread count can start billed turns while wake is on.
-The first poll establishes a baseline. Polling never consumes messages.
-
-With punt-panel, the same poll supplies a local address, unread count,
-message setting and wake choice. While Biff is visible, the bridge checks
-`who` for the current session at most once a minute after a successful check.
-Only the count and observation time go to the panel. If the check fails, the
-count disappears and subsequent polls retry. The bridge keeps its footer
-when the panel cannot show the summary, or when a wall post or demo relay
-warning is present.
+PR and Vox examples.
 
 ## Development
 
@@ -284,15 +226,7 @@ offline helper and extension tests, and Markdown linting. Local process tests
 require Node.js 24, Bash, and POSIX process groups; offline means no live
 provider or relay is needed, not that every test is a pure function.
 
-Real-relay tests own both Biff endpoints but require tmux, an authenticated Biff
-installation, and network access:
-
-```bash
-make test-integration
-```
-
-The relay suite is intentionally excluded from `make check` so the default gate
-remains deterministic and offline. See [`docs/TESTING.md`](docs/TESTING.md) for
+See [`docs/TESTING.md`](docs/TESTING.md) for
 the full test strategy and [`DESIGN.md`](DESIGN.md) for accepted architectural
 decisions.
 

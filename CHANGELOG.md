@@ -4,12 +4,15 @@ Changes are grouped under Unreleased until the first tagged release.
 
 ## Unreleased
 
+### Removed
+
+- The Biff bridge and its tmux REPL. Messaging, optional inbox wake and
+  panel status require the separate plugin, CLI and daemon from
+  [Biff #924](https://github.com/punt-labs/biff/pull/924) or a release
+  containing it. Disable the old bridge before loading the replacement.
+
 ### Added
 
-- `/biff wake` toggles inbox-triggered turns for the current Pi conversation.
-  Wake starts off. The optional panel receives status without message contents.
-- The bridge loads session pointer and repository helpers from Biff's wire
-  package so startup works with Biff 1.32.2.
 - `pi_coder(task, target_path)` delegates one file to a stateless, tool-using
   Pi child that writes, compiles, runs, and tests on the shared filesystem.
 - Required `PI_CODER_PROVIDER` and `PI_CODER_MODEL` configuration selects the
@@ -45,6 +48,11 @@ Changes are grouped under Unreleased until the first tagged release.
 
 ### Fixed
 
+- The Bash guard uses the system `ps` on macOS, Linux and NixOS. A group
+  that exits before escalation no longer counts as forcibly terminated.
+- After a group kill, the Bash guard checks for live members before sending
+  another signal. This keeps permission errors from an empty group from
+  masking cancellation or timeout while still reporting a surviving process.
 - Guarded Bash preserves Pi's effective shell executable and command prefix,
   and remaining descendants retain the full deadline TERM-to-KILL grace.
 - The keep smoke bounds the actual Pi process instead of attempting to run

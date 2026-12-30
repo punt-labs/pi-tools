@@ -1,5 +1,6 @@
 import type { BashOperations } from "@earendil-works/pi-coding-agent";
-import { execFileSync, spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { constants } from "node:os";
 import { DEFAULT_COMMAND_TIMEOUT_S, KILL_GRACE_S } from "./bash-guard.js";
 
@@ -42,33 +43,69 @@ export function createGuardedBashOperations(
 				let settled = false;
 				let timedOut = false;
 				let forced = false;
+				let killSent = false;
+				let groupGone = false;
 				let leaderExited = false;
 				let exitCode: number | null = null;
 				let escalation: ReturnType<typeof setTimeout> | undefined;
 				let drain: ReturnType<typeof setTimeout> | undefined;
 				let groupCheck: ReturnType<typeof setTimeout> | undefined;
 
-				const hasLiveGroup = (): boolean => {
-					// An exited leader can leave live children or only unreaped zombies.
-					// POSIX ps distinguishes those cases without inspecting commands.
-					const states = execFileSync("ps", ["-A", "-o", "pgid=", "-o", "stat="], {
-						encoding: "utf8",
-						timeout: 1000,
-					});
-					return states.split("\n").some((line) => {
-						const [group, state] = line.trim().split(/\s+/);
-						return group === String(child.pid) && !state.startsWith("Z");
-					});
+				let checking = false;
+				let closed = false;
+				let graceExpired = false;
+				const inspect = (done: (live: boolean, failure?: unknown) => void): void => {
+					if (checking || settled) return;
+					checking = true;
+					clearTimeout(groupCheck);
+					let completed = false;
+					let watchdog: ReturnType<typeof setTimeout> | undefined;
+					const complete = (failure: unknown, states = ""): void => {
+						if (completed) return;
+						completed = true;
+						clearTimeout(watchdog);
+						checking = false;
+						if (settled) return;
+						const live = states.split("\n").some((line) => {
+							const [group, state] = line.trim().split(/\s+/);
+							return group === String(child.pid) && !!state && !state.startsWith("Z");
+						});
+						done(Boolean(failure) || live, failure);
+					};
+					try {
+						const probe = execFile(
+							existsSync("/bin/ps") ? "/bin/ps" : "/run/current-system/sw/bin/ps",
+							["-A", "-o", "pgid=", "-o", "stat="],
+							{ encoding: "utf8", timeout: 1000, killSignal: "SIGKILL" },
+							complete,
+						);
+						// A pipe inherited by a descendant can delay the callback even after ps exits.
+						watchdog = setTimeout(() => {
+							try {
+								probe.kill("SIGKILL");
+								probe.stdout?.destroy();
+								probe.stderr?.destroy();
+							} catch (error) {
+								complete(error);
+								return;
+							}
+							complete(new Error("ps timed out"));
+						}, 1000);
+					} catch (error) {
+						complete(error);
+					}
 				};
 
 				const killGroup = (terminationSignal: NodeJS.Signals): Error | undefined => {
-					if (child.pid === undefined) return;
+					if (child.pid === undefined || groupGone) return;
 					try {
 						// detached:true gives this child its own process group. Never
 						// signal our inherited group or fall back to the parent PID.
 						process.kill(-child.pid, terminationSignal);
+						if (terminationSignal === "SIGKILL") killSent = true;
 					} catch (error) {
 						if ((error as NodeJS.ErrnoException).code !== "ESRCH") return error as Error;
+						groupGone = true;
 					}
 				};
 				const finish = (error?: Error): void => {
@@ -86,26 +123,40 @@ export function createGuardedBashOperations(
 					else if (timedOut && perCallTimeout) reject(new Error(`timeout:${String(timeout)}`));
 					else resolve({ exitCode: timedOut ? (forced ? 137 : 124) : exitCode });
 				};
+				const drainOutput = (error?: Error): void => {
+					if (error || closed) finish(error);
+					else drain ??= setTimeout(() => finish(), 100);
+				};
+				const killSurvivors = (): void => {
+					const error = killGroup("SIGKILL");
+					if (graceExpired) forced = killSent;
+					if (error && "code" in error && error.code === "EPERM") {
+						// macOS can deny signalling a group whose last member just exited.
+						// Discard the error only when a fresh probe proves no survivors.
+						inspect((live) => drainOutput(live ? error : undefined));
+					} else drainOutput(error);
+				};
 				const waitForGroup = (): void => {
-					if (settled) return;
-					clearTimeout(groupCheck);
-					try {
-						if (!hasLiveGroup()) {
-							// The exited group's final pipe data can still be pending.
-							drain ??= setTimeout(() => finish(), 100);
-							return;
-						}
-						groupCheck = setTimeout(waitForGroup, 50);
-					} catch (error) {
-						killGroup("SIGKILL");
-						finish(
-							new Error("Cannot inspect the timed-out Bash group; POSIX ps is required.", {
-								cause: error,
-							}),
-						);
-					}
+					const afterGrace = graceExpired;
+					inspect((live, failure) => {
+						if (!afterGrace && graceExpired) {
+							waitForGroup();
+						} else if (failure) {
+							killGroup("SIGKILL");
+							finish(
+								new Error("Cannot inspect the timed-out Bash group; POSIX ps is required.", {
+									cause: failure,
+								}),
+							);
+						} else if (!live) drainOutput();
+						else if (graceExpired) killSurvivors();
+						else groupCheck = setTimeout(waitForGroup, 50);
+					});
 				};
 				const onAbort = (): void => {
+					// Exit already owns the survivor check or output drain. finish()
+					// observes the abort without signalling the same group twice.
+					if (leaderExited && killSent) return;
 					const error = killGroup("SIGKILL");
 					if (error) finish(error);
 					else if (leaderExited) finish();
@@ -134,23 +185,29 @@ export function createGuardedBashOperations(
 					exitCode =
 						code ?? (terminationSignal ? 128 + constants.signals[terminationSignal] : null);
 					clearTimeout(deadline);
+					if (groupGone) {
+						clearTimeout(escalation);
+						drainOutput();
+						return;
+					}
 					if (timedOut && !forced) {
 						waitForGroup();
 						return;
 					}
 					clearTimeout(escalation);
-					const error = killGroup("SIGKILL");
-					if (error) {
-						finish(error);
-						return;
-					}
-					// Drain buffered output, but never wait indefinitely for a pipe
-					// retained by a descendant that deliberately escaped the group.
-					drain = setTimeout(() => finish(), 100);
+					// A failed inspection cannot rule out survivors. Retry the signal
+					// and preserve a real permission error even if the pipes close first.
+					if (killSent)
+						inspect((live, failure) => {
+							if (failure) drainOutput(killGroup("SIGKILL"));
+							else if (live) killSurvivors();
+							else drainOutput();
+						});
+					else drainOutput(killGroup("SIGKILL"));
 				});
 				child.once("close", () => {
-					if (timedOut && !forced) waitForGroup();
-					else finish();
+					closed = true;
+					if (!checking && !groupCheck) finish();
 				});
 				const deadline = setTimeout(() => {
 					timedOut = true;
@@ -160,20 +217,13 @@ export function createGuardedBashOperations(
 						return;
 					}
 					escalation = setTimeout(() => {
-						try {
-							forced = hasLiveGroup();
-						} catch (error) {
-							killGroup("SIGKILL");
-							finish(
-								new Error("Cannot inspect the timed-out Bash group; POSIX ps is required.", {
-									cause: error,
-								}),
-							);
-							return;
+						graceExpired = true;
+						if (leaderExited) waitForGroup();
+						else {
+							const killError = killGroup("SIGKILL");
+							forced = killSent;
+							if (killError) finish(killError);
 						}
-						const killError = killGroup("SIGKILL");
-						if (killError) finish(killError);
-						else if (leaderExited) finish();
 					}, KILL_GRACE_S * 1000);
 				}, limit * 1000);
 				signal?.addEventListener("abort", onAbort, { once: true });
